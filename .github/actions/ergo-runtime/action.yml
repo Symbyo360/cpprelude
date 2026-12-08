@@ -1,0 +1,49 @@
+name: Ergo agent runtime
+description: Run an isolated phase of the shared Ergo workflow.
+inputs:
+  phase:
+    description: Trusted workflow phase.
+    required: true
+  token:
+    description: Caller repository token for the prepare and publish phases.
+    required: false
+outputs:
+  role:
+    description: Canonical IAM role from the authorized repository profile.
+    value: ${{ steps.runtime.outputs.role }}
+runs:
+  using: composite
+  steps:
+    - id: runtime
+      shell: bash
+      env:
+        ERGO_RUNTIME: ${{ github.action_path }}
+        ERGO_PHASE: ${{ inputs.phase }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
+        case "$ERGO_PHASE" in
+          preflight)
+            /usr/bin/python3 -I "$ERGO_RUNTIME/agent.py" preflight
+            ;;
+          prepare)
+            /usr/bin/python3 -I "$ERGO_RUNTIME/agent.py" prepare "$RUNNER_TEMP/ergo-request.json"
+            ;;
+          install)
+            /usr/bin/python3 -I -m venv "$RUNNER_TEMP/ergo-venv"
+            "$RUNNER_TEMP/ergo-venv/bin/python" -Im pip --isolated install \
+              --disable-pip-version-check --require-hashes --only-binary=:all: \
+              --index-url https://pypi.org/simple -r "$ERGO_RUNTIME/requirements.txt"
+            ;;
+          infer)
+            "$RUNNER_TEMP/ergo-venv/bin/python" -I "$ERGO_RUNTIME/agent.py" infer \
+              "$RUNNER_TEMP/ergo-request.json" "$RUNNER_TEMP/ergo-result.json"
+            ;;
+          publish)
+            /usr/bin/python3 -I "$ERGO_RUNTIME/agent.py" publish "$RUNNER_TEMP/ergo-proposal/ergo-result.json"
+            ;;
+          *)
+            exit 1
+            ;;
+        esac
