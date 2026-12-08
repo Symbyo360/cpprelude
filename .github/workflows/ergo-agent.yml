@@ -1,0 +1,27 @@
+name: Ergo agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: implement proposes a branch/PR; review comments; verify checks access without model calls
+        required: true
+        type: choice
+        options: [implement, review, verify]
+      number:
+        description: Open issue or PR number; leave blank for verify
+        required: false
+        default: ''
+        type: string
+
+permissions: {}
+
+jobs:
+  ergo:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: write
+      id-token: write
+    uses: Symbyo360/cpprelude/.github/workflows/ergo-runtime.yml@0d213732757ab82f14d02f988abf6b45a9e7f774
