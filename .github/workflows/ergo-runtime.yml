@@ -1,0 +1,119 @@
+name: Pinned Ergo runtime
+
+on:
+  workflow_call:
+
+permissions: {}
+
+concurrency:
+  group: ergo-org-agent
+  cancel-in-progress: false
+
+jobs:
+  inference:
+    environment: ergo-inference
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      id-token: write
+    env:
+      ERGO_ROLE_ARN: ''
+      ERGO_REGION: us-east-2
+      ERGO_MODEL_ID: global.amazon.ergo-1.0
+    outputs:
+      artifact: ${{ steps.proposal.outputs.artifact-id }}
+    steps:
+      - name: Verify repository and dispatch origin
+        uses: Symbyo360/cpprelude/.github/actions/ergo-runtime@63bc97ddfd52815eff1c74670d398fe14940f3a7
+        with:
+          phase: preflight
+      - name: Check out the caller's reviewed dispatch revision
+        if: github.event.inputs.mode != 'verify'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.workflow_sha }}
+          path: ergo-target
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Verify writer and freeze the request
+        id: prepared
+        uses: Symbyo360/cpprelude/.github/actions/ergo-runtime@63bc97ddfd52815eff1c74670d398fe14940f3a7
+        with:
+          phase: prepare
+          token: ${{ github.token }}
+      - name: Install locked inference dependencies
+        if: github.event.inputs.mode != 'verify'
+        uses: Symbyo360/cpprelude/.github/actions/ergo-runtime@63bc97ddfd52815eff1c74670d398fe14940f3a7
+        with:
+          phase: install
+      - name: Assume the approved role with OIDC
+        id: credentials
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ steps.prepared.outputs.role }}
+          aws-region: ${{ env.ERGO_REGION }}
+          audience: sts.amazonaws.com
+          allowed-account-ids: '396840910942'
+          role-session-name: ergo-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: '900'
+          translate-env-variables: false
+          unset-current-credentials: true
+          use-existing-credentials: false
+          output-credentials: true
+          output-env-credentials: false
+          action-timeout-s: '30'
+          disable-retry: true
+      - name: Run bounded Ergo inference
+        if: github.event.inputs.mode != 'verify'
+        uses: Symbyo360/cpprelude/.github/actions/ergo-runtime@63bc97ddfd52815eff1c74670d398fe14940f3a7
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.credentials.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.credentials.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.credentials.outputs.aws-session-token }}
+        with:
+          phase: infer
+      - name: Upload only the validated proposal
+        if: github.event.inputs.mode != 'verify'
+        id: proposal
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ergo-result-${{ github.run_id }}
+          path: ${{ runner.temp }}/ergo-result.json
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: inference
+    if: github.event.inputs.mode != 'verify'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: write
+    steps:
+      - name: Check out the caller's reviewed dispatch revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.workflow_sha }}
+          path: ergo-target
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Download the proposal produced by inference
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.inference.outputs.artifact }}
+          path: ${{ runner.temp }}/ergo-proposal
+          merge-multiple: true
+      - name: Reverify the dispatch and publish
+        uses: Symbyo360/cpprelude/.github/actions/ergo-runtime@63bc97ddfd52815eff1c74670d398fe14940f3a7
+        with:
+          phase: publish
+          token: ${{ github.token }}
